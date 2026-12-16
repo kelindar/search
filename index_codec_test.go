@@ -14,6 +14,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestReadFromPreservesIndexOnError(t *testing.T) {
+	current := search.NewIndex[string]()
+	current.Add([]float32{1, 0}, "original")
+
+	replacement := search.NewIndex[string]()
+	replacement.Add([]float32{1, 0}, "first")
+	replacement.Add([]float32{0, 1}, "second")
+	var encoded bytes.Buffer
+	_, err := replacement.WriteTo(&encoded)
+	require.NoError(t, err)
+
+	// The first entry can be fully decoded before the last value is cut off.
+	_, err = current.ReadFrom(bytes.NewReader(encoded.Bytes()[:encoded.Len()-1]))
+	require.Error(t, err)
+	require.Equal(t, 1, current.Len())
+	assert.Equal(t, "original", current.Search([]float32{1, 0}, 1)[0].Value)
+
+	_, err = current.ReadFrom(&encoded)
+	require.NoError(t, err)
+	require.Equal(t, 2, current.Len())
+	assert.Equal(t, "second", current.Search([]float32{0, 1}, 1)[0].Value)
+}
+
 func TestCodecFailures(t *testing.T) {
 	for _, binary := range []bool{false, true} {
 		t.Run(fmt.Sprint(binary), func(t *testing.T) {

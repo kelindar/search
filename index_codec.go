@@ -62,33 +62,34 @@ func (b *Index[T]) ReadFrom(src io.Reader) (int64, error) {
 		return r.Offset() - s, err
 	}
 
-	// Allocate space for the entries
-	b.arr = make([]entry[T], length)
+	// Keep the current index usable if decoding fails partway through.
+	entries := make([]entry[T], length)
 	for i := 0; i < int(length); i++ {
 
 		// Read the vector
-		if b.arr[i].Vector, err = r.ReadFloat32s(); err != nil {
+		if entries[i].Vector, err = r.ReadFloat32s(); err != nil {
 			return r.Offset() - s, err
 		}
 
 		// Read the value (optional)
-		switch any(b.arr[i].Value).(type) {
+		switch any(entries[i].Value).(type) {
 		case string:
 			v, err := r.ReadString()
 			if err != nil {
 				return r.Offset() - s, err
 			}
-			b.arr[i].Value = any(v).(T)
+			entries[i].Value = any(v).(T)
 
 		case []byte:
 			v, err := r.ReadBytes()
 			if err != nil {
 				return r.Offset() - s, err
 			}
-			b.arr[i].Value = any(v).(T)
+			entries[i].Value = any(v).(T)
 		}
 	}
 
+	b.arr = entries
 	return r.Offset() - s, nil
 }
 
