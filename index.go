@@ -7,13 +7,13 @@ import (
 	"math"
 	"sort"
 
-	"github.com/kelindar/search/internal/cosine/simd"
+	"github.com/kelindar/floats"
 )
 
 type Vector = []float32
 
 type entry[T any] struct {
-	Vector []float32
+	Vector floats.Q8
 	Value  T
 }
 
@@ -23,12 +23,14 @@ type Result[T any] struct {
 	Value     T       // The value of the result
 }
 
-// Index represents a brute-force search index, returning exact results.
+// Index scans normalized Q8 vectors for approximate cosine similarity.
+// Concurrent searches require distinct query slices and no writes.
 type Index[T any] struct {
-	arr []entry[T]
+	dims int
+	arr  []entry[T]
 }
 
-// NewIndex creates a new exact search index.
+// NewIndex creates an empty Q8 index.
 func NewIndex[T any]() *Index[T] {
 	return &Index[T]{
 		arr: make([]entry[T], 0, 512),
@@ -40,31 +42,29 @@ func (idx *Index[T]) Len() int {
 	return len(idx.arr)
 }
 
-// Add normalizes vx in place and retains its backing array. Do not modify vx
-// afterward. All indexed and query vectors must be nonzero, finite, and use the
+// Add normalizes vx in place and stores a quantized copy. The caller can reuse vx.
+// All indexed and query vectors must be nonzero, finite, and use the
 // same embedding model and dimensions.
 func (idx *Index[T]) Add(vx Vector, item T) {
-	normalize(vx)
+	q := idx.quantize(vx)
+	idx.dims = len(vx)
 	idx.arr = append(idx.arr, entry[T]{
-		Vector: vx,
+		Vector: q,
 		Value:  item,
 	})
 }
 
 // Search normalizes query in place and returns up to k results in descending
-// cosine similarity order. Higher Relevance means more similar.
+// approximate cosine similarity order. It does not retain query.
 func (idx *Index[T]) Search(query Vector, k int) []Result[T] {
 	if k <= 0 {
 		return nil
 	}
 
-	// Normalize the query vector
-	normalize(query)
-
-	var r float64
-	dst := make(minheap[T], 0, k)
+	q := idx.quantize(query)
+	dst := make(minheap[T], 0, min(k, idx.Len()))
 	for _, v := range idx.arr {
-		simd.DotProduct(&r, query, v.Vector)
+		r := float64(floats.Dot(q, v.Vector))
 
 		// If the heap is not full, add the result, otherwise replace
 		// the minimum element
@@ -88,10 +88,12 @@ func (idx *Index[T]) Search(query Vector, k int) []Result[T] {
 	return dst
 }
 
-// Normalize normalizes the vector, resulting in a unit vector. This allows us
-// to do a simple dot product to calculate the cosine similarity instead of
-// the full cosine distance.
-func normalize(v []float32) {
+func (idx *Index[T]) quantize(v Vector) floats.Q8 {
+	if len(v) == 0 || idx.dims != 0 && len(v) != idx.dims {
+		panic("search: invalid vector dimensions")
+	}
+
+	// Normalize before encoding so each comparison needs only a dot product.
 	norm := float32(0)
 	for _, x := range v {
 		norm += x * x
@@ -101,6 +103,18 @@ func normalize(v []float32) {
 	for i := range v {
 		v[i] /= norm
 	}
+
+	// Pad the last block without writing beyond the caller's slice.
+	if n := padded(len(v)); n != len(v) {
+		buf := make(Vector, n)
+		copy(buf, v)
+		v = buf
+	}
+	return floats.NewQ8(v)
+}
+
+func padded(n int) int {
+	return (n + floats.QBlockSize - 1) &^ (floats.QBlockSize - 1)
 }
 
 // --------------------------------- Heap ---------------------------------

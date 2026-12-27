@@ -13,33 +13,75 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-/*
-cpu: 13th Gen Intel(R) Core(TM) i7-13700K
-BenchmarkIndex/search-24         	   10000	    102210 ns/op	     160 B/op	       3 allocs/op
-*/
 func BenchmarkIndex(b *testing.B) {
 	index := loadIndex(b)
+	queries := make([]Vector, 1000)
+	for i := range queries {
+		queries[i] = make(Vector, index.dims)
+		index.arr[i].Vector.Decode(queries[i])
+	}
 
 	b.Run("search", func(b *testing.B) {
+		query := make(Vector, index.dims)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_ = index.Search(index.arr[i%1000].Vector, 5)
+			copy(query, queries[i%len(queries)])
+			_ = index.Search(query, 5)
 		}
 	})
 }
 
 func TestIndex(t *testing.T) {
 	index := loadIndex(t)
-	assert.Equal(t, 4802, index.Len())
+	require.Equal(t, 4802, index.Len())
+	require.Equal(t, 384, index.dims)
+	assert.Len(t, index.arr[0].Vector.Bytes(), 408)
 
+	query := make(Vector, index.dims)
 	for i := 0; i < 1000; i++ {
 		record := index.arr[i]
-
-		results := index.Search(record.Vector, 5)
-		assert.Equal(t, 5, len(results))
-		assert.InDelta(t, 1, results[0].Relevance, 1e-4)
+		record.Vector.Decode(query)
+		results := index.Search(query, 5)
+		require.Len(t, results, 5)
+		assert.InDelta(t, 1, results[0].Relevance, 0.01)
+		for j := 1; j < len(results); j++ {
+			assert.GreaterOrEqual(t, results[j-1].Relevance, results[j].Relevance)
+		}
 	}
+}
+
+func TestQuantization(t *testing.T) {
+	for _, dims := range []int{2, 31, 32, 33, 65} {
+		t.Run(fmt.Sprint(dims), func(t *testing.T) {
+			index := NewIndex[string]()
+			v := make(Vector, dims, dims+32)
+			v[0], v[dims-1] = 3, 4
+			backing := v[:cap(v)]
+			backing[dims] = 42
+			index.Add(v, "diagonal")
+			assert.Equal(t, float32(42), backing[dims])
+
+			clear(v)
+			v[dims-1] = 1
+			index.Add(v, "axis")
+			results := index.Search(v, 2)
+			require.Len(t, results, 2)
+			assert.Equal(t, "axis", results[0].Value)
+			assert.Equal(t, "diagonal", results[1].Value)
+			assert.InDelta(t, 0.8, results[1].Relevance, 0.005)
+		})
+	}
+}
+
+func TestDimensions(t *testing.T) {
+	index := NewIndex[int]()
+	index.Add(Vector{1, 0}, 1)
+	v := Vector{3, 4, 0}
+	assert.Panics(t, func() { index.Add(v, 2) })
+	assert.Panics(t, func() { index.Search(v, 1) })
+	assert.Equal(t, Vector{3, 4, 0}, v)
+	assert.Equal(t, 1, index.Len())
 }
 
 func TestSearchLimits(t *testing.T) {
@@ -62,7 +104,7 @@ func TestSearchLimits(t *testing.T) {
 	assert.Equal(t, "aligned", results[0].Value)
 	assert.Equal(t, "diagonal", results[1].Value)
 	assert.Equal(t, "opposite", results[2].Value)
-	assert.Equal(t, float64(-1), results[2].Relevance)
+	assert.InDelta(t, -1, results[2].Relevance, 0.001)
 	assert.Equal(t, results[:2], index.Search(Vector{1, 0}, 2))
 }
 
@@ -107,7 +149,7 @@ type record struct {
 
 func loadIndex(t testing.TB) *Index[string] {
 	index := NewIndex[string]()
-	assert.NoError(t, index.ReadFile("dist/dataset.bin"))
+	require.NoError(t, index.ReadFile("dist/dataset.bin"))
 	return index
 }
 
