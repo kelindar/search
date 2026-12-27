@@ -20,5 +20,5 @@ func TestLoadIndex(t *testing.T) {
 	results := loaded.Search([]float32{1, 0}, 2)
 	require.Len(t, results, 2)
 	assert.Equal(t, "cat", results[0].Value)
-	assert.InDelta(t, 1, results[0].Relevance, 1e-6)
+	assert.InDelta(t, 1, results[0].Relevance, 0.001)
 }

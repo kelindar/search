@@ -34,8 +34,9 @@ func TestCodecFailures(t *testing.T) {
 				_, err := read(bytes.NewReader(encoded.Bytes()[:cutoff]))
 				assert.Error(t, err, "truncated at byte %d", cutoff)
 			}
-			_, err = read(bytes.NewReader(encoded.Bytes()))
+			n, err = read(bytes.NewReader(encoded.Bytes()))
 			require.NoError(t, err)
+			assert.Equal(t, int64(encoded.Len()), n)
 			failure := errors.New("write failed")
 			for cutoff := 0; cutoff < encoded.Len(); cutoff++ {
 				_, err := write(&limitedWriter{remaining: cutoff, err: failure})
@@ -44,14 +45,28 @@ func TestCodecFailures(t *testing.T) {
 		})
 	}
 	index := search.NewIndex[string]()
-	_, err := index.ReadFrom(bytes.NewReader([]byte{2}))
-	assert.EqualError(t, err, "unsupported version: 2")
+	_, err := index.ReadFrom(bytes.NewReader([]byte{1}))
+	assert.EqualError(t, err, "unsupported version: 1")
+	_, err = index.ReadFrom(bytes.NewReader([]byte{2, 0, 1}))
+	assert.Error(t, err)
 	path := filepath.Join(t.TempDir(), "missing", "index.bin")
 	assert.Error(t, index.ReadFile(path))
 	assert.Error(t, index.WriteFile(path))
 	path = filepath.Join(t.TempDir(), "corrupt.bin")
 	require.NoError(t, os.WriteFile(path, []byte("invalid compressed index"), 0600))
 	assert.Error(t, index.ReadFile(path))
+}
+
+func TestEmptyIndex(t *testing.T) {
+	var encoded bytes.Buffer
+	_, err := search.NewIndex[int]().WriteTo(&encoded)
+	require.NoError(t, err)
+	var index search.Index[int]
+	_, err = index.ReadFrom(&encoded)
+	require.NoError(t, err)
+	assert.Zero(t, index.Len())
+	index.Add([]float32{1}, 42)
+	assert.Equal(t, 1, index.Len())
 }
 
 type limitedWriter struct {
@@ -75,11 +90,17 @@ func TestCodecVectors(t *testing.T) {
 	var encoded bytes.Buffer
 	_, err := input.WriteTo(&encoded)
 	require.NoError(t, err)
+	require.Len(t, encoded.Bytes(), 3+34)
+	assert.Equal(t, []byte{2, 2, 1}, encoded.Bytes()[:3])
 	output := search.NewIndex[int]()
 	_, err = output.ReadFrom(&encoded)
 	require.NoError(t, err)
 	// Only string and byte slice values are persisted; other types retain vectors.
-	assert.Equal(t, []search.Result[int]{{Value: 0, Relevance: 1}}, output.Search([]float32{1, 0}, 1))
+	results := output.Search([]float32{1, 0}, 1)
+	require.Len(t, results, 1)
+	assert.Zero(t, results[0].Value)
+	assert.InDelta(t, 1, results[0].Relevance, 0.001)
+	assert.Panics(t, func() { output.Search([]float32{1, 0, 0}, 1) })
 }
 
 // A custom provider needs no imports from llama or openai.
