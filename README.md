@@ -12,6 +12,8 @@
 
 A Q8 vector index for cosine similarity search for small and medium datasets, with optional local and cloud embedding providers. Requires Go 1.27 or newer.
 
+For the background on the original design, see [Building a Faster, Leaner Vector Search Library in Go (2024)](https://kelindar.dev/posts/2024/10/search-lib/). The current Q8 implementation came later.
+
 | Package | Purpose |
 |---|---|
 | `github.com/kelindar/search` | Vector indexing, search, and persistence. No native library required. |
