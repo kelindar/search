@@ -10,7 +10,9 @@
 
 # Vector search and embeddings
 
-An exact cosine similarity index for small and medium datasets, with optional local and cloud embedding providers. Requires Go 1.27 or newer.
+A Q8 vector index for cosine similarity search for small and medium datasets, with optional local and cloud embedding providers. Requires Go 1.27 or newer.
+
+For the background on the original design, see [Building a Faster, Leaner Vector Search Library in Go (2024)](https://kelindar.dev/posts/2024/10/search-lib/). The current Q8 implementation came later.
 
 | Package | Purpose |
 |---|---|
@@ -32,9 +34,11 @@ results := index.Search([]float32{1, 0}, 1)
 fmt.Println(results[0].Value) // cat
 ```
 
-`Add` normalizes the vector in place and retains its backing array. Do not modify it afterward. `Search` normalizes the query in place. Results contain cosine similarity in descending order, so larger `Relevance` values are better. Use nonzero, finite vectors from the same model with the same dimensions for all documents and queries. Changing models requires re-embedding the dataset, even if dimensions match.
+`Add` and `Search` normalize their input in place, then quantize it with [kelindar/floats](https://github.com/kelindar/floats). You can reuse either slice after the call. Use nonzero, finite vectors from the same model with matching dimensions. The index pads the final block to 32 elements internally.
 
-Existing `ReadFile`, `WriteFile`, `ReadFrom`, and `WriteTo` formats remain unchanged. Search scans every vector; large datasets may need a different indexing algorithm. Concurrent searches require separate query slices and no concurrent index writes.
+Search scans every Q8 vector and returns results in descending order of `Relevance`. Scores are dot products of quantized unit vectors, so they approximate cosine similarity and can fall slightly outside [-1, 1]. Concurrent searches require separate query slices and no concurrent index writes.
+
+**File format change.** Version 2 stores Q8 blocks directly. Rebuild version 1 indexes from their original embeddings or source documents before upgrading. The bundled example already uses version 2.
 
 ## Local embeddings
 

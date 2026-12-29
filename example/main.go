@@ -4,16 +4,20 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/kelindar/search"
 	"github.com/kelindar/search/llama"
 )
 
 func main() {
+	run(os.Stdin, os.Stdout)
+}
+
+func run(in io.Reader, out io.Writer) {
 	m, err := llama.New("../dist/MiniLM-L6-v2.Q8_0.gguf", 0)
 	if err != nil {
 		panic(err)
@@ -21,16 +25,16 @@ func main() {
 
 	defer m.Close()
 
-	// Load a pre-embedded dataset and create an exact search index
+	// Load the precomputed Q8 index.
 	index := loadIndex("../dist/dataset.bin")
 
-	r := bufio.NewReader(os.Stdin)
+	r := bufio.NewReader(in)
 	for {
-		fmt.Printf("Enter a sentence to search (or 'exit' to quit): ")
+		fmt.Fprint(out, "Enter a sentence to search (or 'exit' to quit): ")
 		query, _ := r.ReadString('\n')
 		query = strings.TrimSpace(query)
 
-		switch q := strings.TrimSpace(query); q {
+		switch query {
 		case "exit", "quit", "q", "bye", "":
 			return
 		default:
@@ -47,25 +51,17 @@ func main() {
 			results := index.Search(embedding, 10)
 
 			// Print the results
-			fmt.Printf("results found (elapsed=%v) :\n", time.Since(start))
+			fmt.Fprintf(out, "results found (elapsed=%v) :\n", time.Since(start))
 			for _, r := range results {
 				switch {
 				case r.Relevance >= 0.85:
-					fmt.Printf(" ✅ %s (%.0f%%)\n", r.Value, math.Round(r.Relevance*100))
+					fmt.Fprintf(out, " ✅ %s (%.0f%%)\n", r.Value, math.Round(r.Relevance*100))
 				case r.Relevance >= 0.5:
-					fmt.Printf(" ❔ %s (%.0f%%)\n", r.Value, math.Round(r.Relevance*100))
+					fmt.Fprintf(out, " ❔ %s (%.0f%%)\n", r.Value, math.Round(r.Relevance*100))
 				default:
-					fmt.Printf(" ❌ %s (%.0f%%)\n", r.Value, math.Round(r.Relevance*100))
+					fmt.Fprintf(out, " ❌ %s (%.0f%%)\n", r.Value, math.Round(r.Relevance*100))
 				}
 			}
 		}
 	}
-}
-
-func loadIndex(path string) *search.Index[string] {
-	index := search.NewIndex[string]()
-	if err := index.ReadFile(path); err != nil {
-		panic(err)
-	}
-	return index
 }
